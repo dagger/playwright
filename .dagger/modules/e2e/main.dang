@@ -942,8 +942,12 @@ type E2e {
     let result = selectedRun(ws, fixture, ["-l", "--all"])
     let output = result.stdout + result.stderr
     assert(result.exitCode == 0, "listing failed:\n" + output)
-    let rows = output.split("\n").filter { line => line.containsMatch(`^playwright\s+a\s+tests/(?:one|two|excluded)\.spec\.ts\s+test\b`) }
-    assert(rows.length == 3, "listing did not show project a's three files:\n" + output)
+    # The table names a project on the first of its rows only, so match the block:
+    # project a's three files, then project b.
+    assert(
+      output.containsMatch(`(?m)^a +tests/excluded\.spec\.ts *\n +tests/one\.spec\.ts *\n +tests/two\.spec\.ts *\nb +tests/`),
+      "listing did not show project a's three files:\n" + output,
+    )
     assert(output.contains("npm install") == false, "listing ran an install:\n" + output)
     null
   }
