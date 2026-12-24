@@ -131,7 +131,7 @@ type E2e {
     let missing = {
       playwright.project(w, ".").path
     } rescue {
-      err: Error => err.message
+      err: Error! => err.message
     }
     assert(missing.contains("no playwright.config"), "missing project did not fail clearly: " + missing)
     null
@@ -176,19 +176,19 @@ type E2e {
     let outside = {
       only.get(key: "fixture").path
     } rescue {
-      err: Error => "rejected"
+      err: Error! => "rejected"
     }
     assert(outside == "rejected", "get outside a subset succeeded")
     let unknown = {
       projects.subset(keys: ["nope"]).keys.join(",")
     } rescue {
-      err: Error => "rejected"
+      err: Error! => "rejected"
     }
     assert(unknown == "rejected", "subset accepted an unknown key")
     let duplicate = {
       projects.subset(keys: ["fixture", "fixture"]).keys.join(",")
     } rescue {
-      err: Error => "rejected"
+      err: Error! => "rejected"
     }
     assert(duplicate == "rejected", "subset accepted a duplicate key")
     let empty: [String!]! = []
@@ -203,7 +203,7 @@ type E2e {
       projects.test(w)
       "unexpected success"
     } rescue {
-      err: Error => err.message
+      err: Error! => err.message
     }
     assert(failure.contains("- fixture:"), "test did not report the failing project: " + failure)
     assert(failure.contains("- fixture/nested:") == false, "test reported a passing project: " + failure)
@@ -213,7 +213,7 @@ type E2e {
       playwright(args: ["--bogus-option"]).projects(w).test(w)
       "unexpected success"
     } rescue {
-      err: Error => err.message
+      err: Error! => err.message
     }
     assert(
       both.contains("- fixture:") and both.contains("- fixture/nested:"),
@@ -229,19 +229,19 @@ type E2e {
     let outsideFile = {
       pair.get(key: "b.test.mjs").path
     } rescue {
-      err: Error => "rejected"
+      err: Error! => "rejected"
     }
     assert(outsideFile == "rejected", "get outside a subset succeeded")
     let unknownFile = {
       tests.subset(keys: ["nope.spec.ts"]).keys.join(",")
     } rescue {
-      err: Error => "rejected"
+      err: Error! => "rejected"
     }
     assert(unknownFile == "rejected", "subset accepted an unknown test file")
     let duplicateFile = {
       tests.subset(keys: ["a.spec.ts", "a.spec.ts"]).keys.join(",")
     } rescue {
-      err: Error => "rejected"
+      err: Error! => "rejected"
     }
     assert(duplicateFile == "rejected", "subset accepted a duplicate test file")
     let noFiles = tests.subset(keys: empty)
@@ -339,11 +339,11 @@ type E2e {
       # defineConfig({...config, webServer}) or re-exported as the default.
       .withNewFile(
         "kit/test/utils.js",
-        "import { defineConfig } from '@playwright/test';\nexport const port = 4173;\nif (!port) throw new Error(`no port for ${process.env.NAME}`);\n// a comment that doesn't close a `template`\nexport const config = defineConfig({\n  forbidOnly: !!process.env.CI,\n  projects: process.env.P ? all.filter((p) => p) : all,\n  reporter: 'list',\n  testDir: 'test',\n  testMatch: /(.+\\.)?(test|spec)\\.[jt]s/\n});\n",
+        "import { defineConfig } from '@playwright/test';\nexport const port = 4173;\nif (!port) throw new Error(`no port for \${process.env.NAME}`);\n// a comment that doesn't close a `template`\nexport const config = defineConfig({\n  forbidOnly: !!process.env.CI,\n  projects: process.env.P ? all.filter((p) => p) : all,\n  reporter: 'list',\n  testDir: 'test',\n  testMatch: /(.+\\.)?(test|spec)\\.[jt]s/\n});\n",
       )
       .withNewFile(
         "kit/test/apps/basics/playwright.config.js",
-        "import process from 'node:process';\nimport { config, port } from '../../utils.js';\nimport { defineConfig } from '@playwright/test';\n\nexport default defineConfig({\n\t...config,\n\twebServer: {\n\t\t...config.webServer,\n\t\tcommand: process.env.DEV ? `pnpm dev --port ${port}` : 'pnpm preview',\n\t\tport\n\t}\n});\n",
+        "import process from 'node:process';\nimport { config, port } from '../../utils.js';\nimport { defineConfig } from '@playwright/test';\n\nexport default defineConfig({\n\t...config,\n\twebServer: {\n\t\t...config.webServer,\n\t\tcommand: process.env.DEV ? `pnpm dev --port \${port}` : 'pnpm preview',\n\t\tport\n\t}\n});\n",
       )
       .withNewFile("kit/test/apps/basics/test/client.test.js", body)
       .withNewFile("kit/test/apps/basics/test/test.js", body)
@@ -501,7 +501,7 @@ type E2e {
       pair.test(ws)
       "unexpected success"
     } rescue {
-      err: Error => err.message
+      err: Error! => err.message
     }
     assert(failing.contains("- tests/aa.spec.ts:"), "the failing file was not reported: " + failing)
     assert(failing.contains("- tests/a.spec.ts:") == false, "a passing file was reported: " + failing)
@@ -525,7 +525,7 @@ type E2e {
       project.test(ws)
       "unexpected success"
     } rescue {
-      err: Error => err.message
+      err: Error! => err.message
     }
     assert(
       wholeFailure.contains("- tests/aa.spec.ts:") and wholeFailure.contains("- tests/a.spec.ts:") == false,
@@ -544,7 +544,7 @@ type E2e {
       opaque.test(ws)
       "unexpected success"
     } rescue {
-      err: Error => err.message
+      err: Error! => err.message
     }
     assert(opaqueFailure.contains("a.e2e.ts"), "the keyless project's failure was lost: " + opaqueFailure)
 
@@ -672,14 +672,14 @@ type E2e {
       tool.projects(ws).get(key: "bare").tests(ws).test(ws)
       "passed"
     } rescue {
-      err: Error => err.message
+      err: Error! => err.message
     }
     assert(broken.contains("install failed (npm install, exit"), "the install failure was not named: " + broken)
     let missing = {
       playwright(installFlags: ["--ignore-scripts"]).projects(ws).get(key: "bare").tests(ws).test(ws)
       "passed"
     } rescue {
-      err: Error => err.message
+      err: Error! => err.message
     }
     assert(
       missing.contains("@playwright/test is not installed"),

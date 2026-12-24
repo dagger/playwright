@@ -194,7 +194,7 @@ let patternRegex(text: String!): String {
   let pattern = (if (prefix == "") { "" } else { "(?" + prefix + ")" }) + (re.captures[0] ?? "")
   # RE2 has no lookaround or backreferences; such a regex falls back.
   let ok = { Regexp(pattern); true } rescue {
-    err: Error => false
+    err: Error! => false
   }
   if (ok) { pattern } else { null }
 }
@@ -276,7 +276,7 @@ let globRegex(glob: String!): String {
   let body = if (glob.hasPrefix("**/")) { state.out } else { "(?:.*/)?" + state.out }
   let pattern = "(?i)^" + body + "$"
   let ok = { Regexp(pattern); true } rescue {
-    err: Error => false
+    err: Error! => false
   }
   if (ok) { pattern } else { null }
 }
@@ -881,7 +881,7 @@ type PlaywrightProject {
   # A workspace file's text, or "" when it can't be read.
   let text(ws: Workspace!, file: String!): String! {
     { ws.file(wsPath(file)).contents } rescue {
-      err: Error => ""
+      err: Error! => ""
     }
   }
 
@@ -1095,7 +1095,7 @@ type PlaywrightProject {
   # be worked out, the install sees the whole source instead.
   let installInputs(ws: Workspace!, root: String!): Directory! {
     let copied = { copiedDirs(ws, root) } rescue {
-      err: Error => null
+      err: Error! => null
     }
     if (copied == null) {
       return ws.directory(wsPath(root), exclude: ["**/node_modules"])
@@ -1471,7 +1471,7 @@ type PlaywrightProject {
   # Error message from running this project's tests, or null when they pass.
   let testFailure(ws: Workspace!): String {
     { test(ws); null } rescue {
-      err: Error => err.message
+      err: Error! => err.message
     }
   }
 
@@ -1497,7 +1497,7 @@ type PlaywrightProject {
       return null
     }
     let text = { ascii(ws.file(wsPath(file)).contents) } rescue {
-      err: Error => null
+      err: Error! => null
     }
     if (text != null) {
       return {{file, text}}
@@ -1587,7 +1587,7 @@ type PlaywrightProject {
         ).{{filePath}}
         .map { result => result.filePath.trimPrefix("/").trimPrefix("./") }
     } rescue {
-      err: Error => [] :: [String!]!
+      err: Error! => [] :: [String!]!
     }
     let isConfig(file: String!): Boolean! {
       configNames.contains(file.split("/").takeLast(1).join(""))

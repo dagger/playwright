@@ -6,7 +6,7 @@ project, with first-class [workspace service
 wiring](https://docs.dagger.io/config/module-wiring): point it at any module
 function that returns a `Service` and your tests run against it.
 
-Requires Dagger v1.0.0-beta.22 or later.
+Requires Dagger v1.0.0-beta.33 or later.
 
 ## Functions
 
