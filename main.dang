@@ -1235,14 +1235,21 @@ type PlaywrightProject {
       # pnpm 12 ignores npm_config_store_dir, so the store is a flag.
       let store = if (pm == "pnpm") { ["--store-dir", "/root/.cache/pnpm-store"] } else { [] }
       let command = [pm, "install"] + store + tool.installFlags
-      let ran = withPm
+      let prepared = withPm
         .withDirectory(appPath(root), installInputs(ws, root))
         .withWorkdir(appPath(root))
-        .withExec(command, expect: ReturnType.ANY)
-      let code = ran.exitCode
-      if (code != 0) {
-        raise "install failed (" + command.join(" ") + ", exit " + toString(code) + "):\n"
-          + tail(ran.stdout + "\n" + ran.stderr, 15)
+      # A failed exec isn't kept, so a failed install runs again next time.
+      let ran = {
+        prepared.withExec(command).sync
+      } rescue {
+        err: GraphQLError! => {
+          let failed = JSON.decode(err.extensions) :: {{cmd: [String!], exitCode: Int, stdout: String, stderr: String}}!
+          if ((failed.cmd ?? []).join("\n") != command.join("\n")) {
+            raise err
+          }
+          raise "install failed (" + command.join(" ") + ", exit " + toString(failed.exitCode ?? 1) + "):\n"
+            + tail((failed.stdout ?? "") + "\n" + (failed.stderr ?? ""), 15)
+        }
       }
       ran
     }
@@ -1397,7 +1404,8 @@ type PlaywrightProject {
   # What one run did, as the directory the indexer reads. The test exec fails
   # when Playwright does, so the engine keeps only a run that passed; for a
   # failed one, the directory holds its exit status and output, which ends with
-  # the record of the run.
+  # the record of the run. A failed install is a result too, so that it runs
+  # once in a session rather than once for every check of the run.
   let recordRun(ws: Workspace!, run: PlaywrightRun!): Directory! {
     let command = runCommand(ws, run)
     let results = {
@@ -1409,6 +1417,12 @@ type PlaywrightProject {
         .directory(resultsDir)
         .sync
     } rescue {
+      err: BasicError! => {
+        if (err.message.hasPrefix("install failed (") == false) {
+          raise err
+        }
+        directory.withNewFile("failure", err.message)
+      }
       err: GraphQLError! => {
         let failed = JSON.decode(err.extensions) :: {{cmd: [String!], exitCode: Int, stdout: String, stderr: String}}!
         # A setup command or a service can fail with an exec error too; only the

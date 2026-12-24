@@ -836,7 +836,8 @@ type E2e {
   }
 
   # Project a, whose fail.spec.ts fails with an id of its own each time it
-  # runs, and whose pass.spec.ts passes.
+  # runs, and whose pass.spec.ts passes; and project b, whose install fails
+  # with an id of its own each time it runs.
   let rerunFixture: Directory! {
     directory
       .withNewFile("a/package.json", packageJson(", \"name\": \"a\", \"devDependencies\": { \"@playwright/test\": \"1.58.2\" }"))
@@ -846,10 +847,18 @@ type E2e {
         "import { test } from '@playwright/test';\ntest('fails', () => { throw new Error('attempt-id=' + Math.random().toString(36).slice(2) + '.'); });\n",
       )
       .withNewFile("a/tests/pass.spec.ts", "import { test } from '@playwright/test';\ntest('passes', () => {});\n")
+      .withNewFile(
+        "b/package.json",
+        packageJson(", \"name\": \"b\", \"scripts\": { \"postinstall\": \"echo install-id=$(date +%s%N). && exit 3\" }, \"devDependencies\": { \"@playwright/test\": \"1.58.2\" }"),
+      )
+      .withNewFile("b/playwright.config.ts", "import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: 'tests' });\n")
+      .withNewFile("b/tests/one.spec.ts", "import { test } from '@playwright/test';\ntest('one', () => {});\n")
+      .withNewFile("b/tests/two.spec.ts", "import { test } from '@playwright/test';\ntest('two', () => {});\n")
   }
 
   """
-  A failed test runs again in the next session, which reuses what passed.
+  A failed test, and a failed install, run again in the next session, which
+  reuses what passed.
   """
   selectedRerunCheck(ws: Workspace!): Void @check {
     # Two sessions, one after the other, on one engine. They run in one exec,
@@ -894,6 +903,21 @@ type E2e {
     )
     assert(first.contains("✔ pass.spec.ts"), "the passing test did not run:\n" + first)
     assert(second.contains("✔ pass.spec.ts") == false, "the passing shard ran again:\n" + second)
+
+    let installs(output: String!): [String!]! {
+      output.matchAll(Regexp(`install-id=([0-9]+)\.`)).map { m => m.captures[0] ?? "" }.uniq
+    }
+    assert(installs(first).length == 1, "one session ran the failing install as " + installs(first).join(", ") + ":\n" + first)
+    assert(installs(second).length == 1, "one session ran the failing install as " + installs(second).join(", ") + ":\n" + second)
+    assert(installs(first).join("") != installs(second).join(""), "the second session replayed the failed install:\n" + second)
+    [first, second].map { output =>
+      ["one", "two"].map { name =>
+        assert(
+          output.contains("Playwright tests in b/tests/" + name + ".spec.ts: install failed (npm install, exit 3)"),
+          "the failed install was not reported:\n" + output,
+        )
+      }
+    }
     null
   }
 

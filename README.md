@@ -174,7 +174,8 @@ concurrently.
 
 A run that passed is reused in later sessions, like any successful exec. A
 run that failed is not: its exec fails, so the engine doesn't keep it, and
-the next session runs it again.
+the next session runs it again. The same holds for an install that failed,
+which is reported on every file of the run.
 
 Each run records what Playwright did — the tests it planned, and each test's
 outcome and errors — with a second reporter (`reporter/src/results.ts`), and

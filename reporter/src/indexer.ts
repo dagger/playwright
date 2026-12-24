@@ -14,8 +14,10 @@
  *
  * A run's directory holds stdout, stderr and exit, and results.jsonl (written
  * by results.ts) when the run passed. A failed run has no results.jsonl; its
- * stderr ends with the record record.ts printed of it. The result for
- * files[i] is written to <output dir>/<i>, so file names never become paths.
+ * stderr ends with the record record.ts printed of it. A run that never got to
+ * its tests, because the install failed, holds only why, in failure. The
+ * result for files[i] is written to <output dir>/<i>, so file names never
+ * become paths.
  *
  * Run with bun (or a Node that strips types); it uses only the standard
  * library, so it needs no install.
@@ -61,6 +63,8 @@ type Run = {
   output: string;
   // Why the record of a failed run can't be read, or "".
   problem: string;
+  // Why no test ran at all, or "".
+  failure: string;
 };
 
 // --max-failures reports where it stopped as an error of its own; the
@@ -104,7 +108,13 @@ async function readRun(spec: RunSpec): Promise<Run> {
     errors: [],
     output: "",
     problem: "",
+    failure: "",
   };
+  const failure = path.join(spec.dir, "failure");
+  if (fs.existsSync(failure)) {
+    run.failure = fs.readFileSync(failure, "utf8");
+    return run;
+  }
   try {
     const code = Number.parseInt(fs.readFileSync(path.join(spec.dir, "exit"), "utf8").trim(), 10);
     run.exit = Number.isNaN(code) ? null : code;
@@ -415,7 +425,9 @@ async function main(): Promise<void> {
     // covers, and so does a failed run with nothing to attribute.
     const exit = exitText(run);
     let global = "";
-    if (run.problem !== "") {
+    if (run.failure !== "") {
+      global = run.failure;
+    } else if (run.problem !== "") {
       global = withOutput(
         `playwright test failed (${spec.label}, ${exit}), and ${run.problem}, so every file of the run fails`,
         run,
