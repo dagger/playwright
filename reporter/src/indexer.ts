@@ -56,7 +56,8 @@ type Run = {
   spec: RunSpec;
   exit: number | null;
   report: boolean;
-  ended: string | null;
+  // Whether Playwright ended the run, rather than being cut short.
+  ended: boolean;
   plan: Map<string, number>;
   tests: Map<string, TestRecord>;
   errors: { file: string; message: string }[];
@@ -102,7 +103,7 @@ async function readRun(spec: RunSpec): Promise<Run> {
     spec,
     exit: null,
     report: false,
-    ended: null,
+    ended: false,
     plan: new Map(),
     tests: new Map(),
     errors: [],
@@ -174,7 +175,7 @@ async function readRun(spec: RunSpec): Promise<Run> {
         run.errors.push({ file, message: clean(String(event.message ?? "")) });
         break;
       case "end":
-        run.ended = String(event.status ?? "");
+        run.ended = true;
         break;
     }
   }
@@ -244,6 +245,9 @@ function addRecord(run: Run, nonce: string, body: string): void {
         break;
       case "unfinished":
         add(unfinished, first, { ...test("", rest.join("\n")), ended: false });
+        break;
+      case "ended":
+        run.ended = true;
         break;
       case "error":
         add(errors, first, rest.join("\n"));
@@ -494,8 +498,9 @@ async function main(): Promise<void> {
       }
       v.planned += planned;
       // Tests that never started after a failure attributed to a selected
-      // file (--max-failures) are not blamed for it.
-      if (planned > seen && own.size === 0) {
+      // file (--max-failures) are not blamed for it. A run Playwright didn't
+      // end was cut short instead, so nothing was left out on purpose.
+      if (planned > seen && (own.size === 0 || !run.ended)) {
         v.missing.push(
           withOutput(
             `${planned - seen} planned test(s) never started (${spec.label}, ${exit})`,

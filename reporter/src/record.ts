@@ -19,6 +19,7 @@
  *   <<NONCE message>>      its errors
  *   <<NONCE error>>        an error outside a test: file (may be empty), message
  *   <<NONCE unfinished>>   a test that started and didn't end: file, title
+ *   <<NONCE ended>>        Playwright ended the run; without it, it was cut short
  *   <<dagger-playwright-record-end NONCE>>
  *
  * The nonce is new for every record, so nothing a test prints passes for a
@@ -63,6 +64,7 @@ type Item = { file: string; block: (cap: number) => string };
 
 function main(): void {
   const tests = new Map<string, Test>();
+  let ended = false;
   const errors: { file: string; message: string }[] = [];
   const table = new Map<string, Counts>();
   const counts = (file: string): Counts => {
@@ -111,6 +113,8 @@ function main(): void {
         errors.push({ file, message });
         counts(file)[4]++;
       }
+    } else if (event.type === "end") {
+      ended = true;
     }
   }
 
@@ -152,7 +156,7 @@ function main(): void {
   if (packed.length > TABLE_LIMIT) {
     body = `${mark("overflow")}${table.size}\n`;
   } else {
-    body = `${mark("table")}${packed}\n`;
+    body = `${mark("table")}${packed}\n${ended ? mark("ended") : ""}`;
     const budget = Math.max(TEXT_FLOOR, RECORD_LIMIT - packed.length);
     const share = Math.floor(budget / Math.max(items.length, 1)) - HEAD_ROOM;
     const cap = Math.min(MESSAGE_LIMIT, Math.max(MESSAGE_FLOOR, share));

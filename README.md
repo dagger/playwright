@@ -206,6 +206,8 @@ reads only its own:
 - Tests that never started after a failure that stopped the run
   (`--max-failures`) are not blamed for it; a test that started and never
   finished fails its file.
+- A run Playwright didn't end — it was killed, say — stopped nothing on
+  purpose: a file with tests that never started fails, whatever else failed.
 
 A `--reporter` in `args` replaces the results reporter too, leaving nothing
 to attribute: a run that passes passes every check, and one that fails fails
