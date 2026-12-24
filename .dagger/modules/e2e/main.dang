@@ -903,18 +903,50 @@ type E2e {
   reuses what passed.
   """
   selectedRerunCheck(ws: Workspace!): Void @check {
-    # Two sessions, one after the other, on one engine. They run in one exec,
-    # so both outputs always come from the same run of this check. The nonce
-    # keeps an earlier run of it from having cached the tests.
-    let script = [
-      "head -c8 /dev/urandom | od -An -tx1 | tr -d ' \\n' > a/nonce",
+    assertRerun(fixtureContainer(ws, rerunFixture, "settings.shards = 2\n")
+      .withExec(twoSessions([], ""), daggerInDaggerNewSession: true))
+  }
+
+  """
+  The same on a Git ref, as CI runs it. There the engine keeps each passing
+  check's own result, and a failed run must still not be replayed.
+  """
+  gitRefRerunCheck(ws: Workspace!): Void @check {
+    # The module is a directory of the repository, without its fixture/, which
+    # would be projects of the workspace too.
+    let serve = [
+      "mkdir -p /srv/repo/mod",
+      "cp -r a b /srv/repo/",
+      "cp -r /source/main.dang /source/dagger-module.toml /source/reporter /srv/repo/mod/",
+      "printf '[modules.playwright]\\nsource = \"./mod\"\\nsettings.shards = 2\\n' > /srv/repo/dagger.toml",
+      "git -C /srv/repo init -q -b main",
+      "git -C /srv/repo add -A",
+      "git -C /srv/repo -c user.name=e2e -c user.email=e2e@example.invalid commit -qm fixture",
+      "git daemon --export-all --base-path=/srv --reuseaddr /srv &",
+      "for i in $(seq 100); do git ls-remote git://127.0.0.1/repo >/dev/null 2>&1 && break; sleep 0.1; done",
+      # The engine reaches the daemon by this container's address.
+      "ip=$(ip -4 -o addr show scope global | awk '{split($4,a,\"/\"); print a[1]; exit}')",
+    ]
+    assertRerun(fixtureContainer(ws, rerunFixture, "")
+      .withExec(["apk", "add", "--no-cache", "git", "git-daemon"])
+      .withExec(twoSessions(serve, "-W git://$ip/repo#main"), daggerInDaggerNewSession: true))
+  }
+
+  # Checks the rerun fixture in two sessions, one after the other, on one
+  # engine, after prepare has made the workspace that flags select. Both run in
+  # one exec, so both outputs always come from the same run of the check. The
+  # nonce keeps an earlier run of it from having cached the tests.
+  let twoSessions(prepare: [String!]!, flags: String!): [String!]! {
+    let script = ["head -c8 /dev/urandom | od -An -tx1 | tr -d ' \\n' > a/nonce"] + prepare + [
       "for n in 1 2; do",
-      "  /dev/.dagger/dagger --progress=plain check --generated=false -j 1 > /session-$n 2>&1",
+      "  /dev/.dagger/dagger --progress=plain check --generated=false -j 1 " + flags + " > /session-$n 2>&1",
       "  echo $? > /exit-$n",
       "done",
-    ].join("\n")
-    let sessions = fixtureContainer(ws, rerunFixture, "settings.shards = 2\n")
-      .withExec(["sh", "-c", script], daggerInDaggerNewSession: true)
+    ]
+    ["sh", "-c", script.join("\n")]
+  }
+
+  let assertRerun(sessions: Container!): Void {
     let first = sessions.file("/session-1").contents
     let second = sessions.file("/session-2").contents
     [
