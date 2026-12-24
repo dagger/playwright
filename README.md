@@ -177,6 +177,12 @@ run that failed is not: its exec fails, so the engine doesn't keep it, and
 the next session runs it again. The same holds for an install that failed,
 which is reported on every file of the run.
 
+In a workspace identified by its content, such as a Git ref, a check that
+passed stays passed for the same inputs, while a failed run runs again. So
+files whose outcome depends on something outside those inputs, such as a clock
+or a remote service, can all end up passed over several runs, although no
+single run passed them all.
+
 Each run records what Playwright did — the tests it planned, and each test's
 outcome and errors — with a second reporter (`reporter/src/results.ts`), and
 keeps its output and exit status; the output is replayed into the exec's own

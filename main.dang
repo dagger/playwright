@@ -1742,6 +1742,10 @@ type PlaywrightTestFile {
   same shared run with it, so Playwright runs once per project, and this
   check reads only its own file's result. A run that failed runs again in the
   next session.
+
+  The run uses the settings of the project that selection came from, so a
+  direct caller must take the file and the selection from the same configured
+  project.
   """
   test(ws: Workspace!, selection: PlaywrightTestFiles!): Void @check {
     project.runTests(ws, selection.files, selection.runs).assertPassed(path)
@@ -1776,6 +1780,9 @@ type PlaywrightRun {
   Run these tests and keep what they did: Playwright's output, exit status and
   results. The result is kept for one session, so a run that failed runs again
   in the next, while the exec of one that passed is reused like any other.
+
+  The returned files are Playwright's own output and errors, which the engine
+  has not scrubbed of secret values.
   """
   record(ws: Workspace!): Directory! @cache(policy: FunctionCachePolicy.PER_SESSION) {
     project.recordRun(ws, self)
