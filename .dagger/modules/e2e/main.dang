@@ -509,9 +509,8 @@ type E2e {
 
     # The reporters setting replaces list: this reporter fails the run and
     # says so, which only shows when it is used.
-    let custom = failure(
-      playwright(reporters: ["./reporter.js"]).projects(ws).get(key: "runs").tests(ws).get(key: a).test(ws, selection: justA),
-    )
+    let customTests = playwright(reporters: ["./reporter.js"]).projects(ws).get(key: "runs").tests(ws)
+    let custom = failure(customTests.get(key: a).test(ws, selection: customTests.subset(keys: [a])))
     assert(custom.contains("custom reporter ran"), "the reporters setting was not used: " + custom)
 
     # The whole run is one container per shard, and it fails.
@@ -551,6 +550,91 @@ type E2e {
     # report adds the html reporter, which this config doesn't configure.
     let report = playwright.projects(ws).get(key: "runs").report(ws)
     assert(report.entries.contains("index.html"), "report has no index.html")
+    null
+  }
+
+  # A workspace holding one project, p, with the given spec files.
+  let recordWs(specs: [{{name: String!, body: String!}}!]!): Workspace! {
+    specs.reduce(
+      directory
+        .withNewFile("p/package.json", packageJson(", \"devDependencies\": { \"@playwright/test\": \"1.58.2\" }"))
+        .withNewFile("p/playwright.config.ts", "export default {};\n"),
+    ) { dir, spec =>
+      dir.withNewFile("p/" + spec.name, "import { test, expect } from '@playwright/test';\n" + spec.body)
+    }.asWorkspace
+  }
+
+  """
+  A failed run reports its tests without showing a secret the engine scrubs:
+  titles and errors are printed raw, and cut so that no value is split.
+  """
+  recordSecretCheck: Void @check {
+    # JSON would escape the quote and the backslash, and hide the value from
+    # the engine's scrubbing.
+    let quoted = "q\"uo\\ted-value-0f3a9c51"
+    let other = "other-value-7d2e4b86"
+    let ws = recordWs([{{
+      name: "secret.spec.ts",
+      # A title and a thrown error; a comparison, which Playwright colors
+      # inside the values; and a value where results.ts cuts the error.
+      body: "test('title ' + process.env.QUOTED, () => { throw new Error('token=' + process.env.QUOTED); });\n"
+        + "test('compare', () => { expect(process.env.OTHER).toBe(process.env.OTHER + 'x'); });\n"
+        + "test('cut', () => { throw new Error('p '.repeat(2040) + process.env.OTHER); });\n",
+    }}])
+    let image = playwright.projects(ws).get(key: "p").imageAddress(ws)
+    let tool = playwright(
+      baseCtr: container
+        .from(image)
+        .withSecretVariable("QUOTED", setSecret("e2e-quoted", quoted))
+        .withSecretVariable("OTHER", setSecret("e2e-other", other)),
+    )
+    let failing = {
+      tool.projects(ws).get(key: "p").tests(ws).test(ws)
+      "unexpected success"
+    } rescue {
+      err: Error! => err.message
+    }
+    assert(failing.contains("- secret.spec.ts: 3 failures:"), "the failures were not reported: " + failing)
+    assert(failing.contains("title ***"), "the title was lost: " + failing)
+    assert(failing.contains("token=***"), "the error was lost: " + failing)
+    assert(failing.contains("ted-value") == false, "a secret value shows: " + failing)
+    assert(failing.contains("other-") == false, "a secret value, or part of one, shows: " + failing)
+    null
+  }
+
+  """
+  With more failures than a run's record has room for, every failing file
+  still fails, with its count.
+  """
+  recordLimitCheck: Void @check {
+    # Long titles and errors, so that few failures fill the record.
+    let ws = recordWs([
+      {{
+        name: "many.spec.ts",
+        body: "for (let i = 0; i < 18; i++) test('many ' + i + ' x'.repeat(260), () => { throw new Error(('line ' + i + ' ').repeat(200)); });\n",
+      }},
+      # As long as one of the others, so it only fits by going first.
+      {{
+        name: "other.spec.ts",
+        body: "test('other' + ' y'.repeat(260), () => { throw new Error('other-marker' + ' z'.repeat(400)); });\n",
+      }},
+      {{name: "passing.spec.ts", body: "test('passes', () => {});\n"}},
+    ])
+    # One worker, so every failure of many.spec.ts is recorded first.
+    let tool = playwright(args: ["--workers=1"])
+    let failing = {
+      tool.projects(ws).get(key: "p").tests(ws).test(ws)
+      "unexpected success"
+    } rescue {
+      err: Error! => err.message
+    }
+    assert(failing.contains("- many.spec.ts: 18 failures:"), "the failures were miscounted: " + failing)
+    assert(failing.contains("line 0 line 0"), "no error text was kept: " + failing)
+    assert(failing.contains("did not fit in this run's record"), "the record had room for everything: " + failing)
+    # Each file's first failure is kept before any file's second.
+    assert(failing.contains("- other.spec.ts: 1 failure:"), "the second file was not reported: " + failing)
+    assert(failing.contains("other-marker"), "the second file lost its error: " + failing)
+    assert(failing.contains("- passing.spec.ts:") == false, "a passing file was reported: " + failing)
     null
   }
 
@@ -685,6 +769,14 @@ type E2e {
       missing.contains("@playwright/test is not installed"),
       "a project without Playwright did not fail clearly: " + missing,
     )
+    # A setup command that fails is its own error, not the result of a test run.
+    let unprepared = {
+      playwright(setup: ["exit 5"]).projects(ws).get(key: "pnpm/apps/web").tests(ws).test(ws)
+      "passed"
+    } rescue {
+      err: Error! => err.message
+    }
+    assert(unprepared.contains("exit code: 5"), "the setup failure was not reported: " + unprepared)
     null
   }
 
@@ -720,6 +812,17 @@ type E2e {
   # direct Dang calls don't apply the engine's filtered collection view. The
   # engine supplies its matching CLI.
   let selectedRun(ws: Workspace!, fixture: Directory!, args: [String!]!): Container! {
+    fixtureContainer(ws, fixture, "")
+      .withExec(
+        ["/dev/.dagger/dagger", "--progress=report", "check", "--generated=false"] + args,
+        expect: ANY,
+        daggerInDaggerNewSession: true,
+      )
+  }
+
+  # A container in a fixture workspace that installs this module with settings,
+  # ready to run the dagger CLI.
+  let fixtureContainer(ws: Workspace!, fixture: Directory!, settings: String!): Container! {
     container
       .from("alpine:3.23")
       # Workspace.search runs in the client: BusyBox grep can't serve it.
@@ -728,13 +831,70 @@ type E2e {
       .withDirectory("/source", ws.directory("/", exclude: ["**/node_modules", "reporter/dist", ".git"]))
       .withDirectory("/work", fixture)
       .withNewFile("/work/.git/HEAD", "ref: refs/heads/main\n")
-      .withNewFile("/work/dagger.toml", "[modules.playwright]\nsource = \"/source\"\n")
+      .withNewFile("/work/dagger.toml", "[modules.playwright]\nsource = \"/source\"\n" + settings)
       .withWorkdir("/work")
-      .withExec(
-        ["/dev/.dagger/dagger", "--progress=report", "check", "--generated=false"] + args,
-        expect: ANY,
-        daggerInDaggerNewSession: true,
+  }
+
+  # Project a, whose fail.spec.ts fails with an id of its own each time it
+  # runs, and whose pass.spec.ts passes.
+  let rerunFixture: Directory! {
+    directory
+      .withNewFile("a/package.json", packageJson(", \"name\": \"a\", \"devDependencies\": { \"@playwright/test\": \"1.58.2\" }"))
+      .withNewFile("a/playwright.config.ts", "import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: 'tests' });\n")
+      .withNewFile(
+        "a/tests/fail.spec.ts",
+        "import { test } from '@playwright/test';\ntest('fails', () => { throw new Error('attempt-id=' + Math.random().toString(36).slice(2) + '.'); });\n",
       )
+      .withNewFile("a/tests/pass.spec.ts", "import { test } from '@playwright/test';\ntest('passes', () => {});\n")
+  }
+
+  """
+  A failed test runs again in the next session, which reuses what passed.
+  """
+  selectedRerunCheck(ws: Workspace!): Void @check {
+    # Two sessions, one after the other, on one engine. They run in one exec,
+    # so both outputs always come from the same run of this check. The nonce
+    # keeps an earlier run of it from having cached the tests.
+    let script = [
+      "head -c8 /dev/urandom | od -An -tx1 | tr -d ' \\n' > a/nonce",
+      "for n in 1 2; do",
+      "  /dev/.dagger/dagger --progress=plain check --generated=false -j 1 > /session-$n 2>&1",
+      "  echo $? > /exit-$n",
+      "done",
+    ].join("\n")
+    let sessions = fixtureContainer(ws, rerunFixture, "settings.shards = 2\n")
+      .withExec(["sh", "-c", script], daggerInDaggerNewSession: true)
+    let first = sessions.file("/session-1").contents
+    let second = sessions.file("/session-2").contents
+    [
+      {{output: first, code: sessions.file("/exit-1").contents.trimSpace}},
+      {{output: second, code: sessions.file("/exit-2").contents.trimSpace}},
+    ].map { session =>
+      assert(session.code != "0", "a session with a failing test passed:\n" + session.output)
+      assert(
+        session.output.contains("Playwright tests in a/tests/fail.spec.ts: 1 failure"),
+        "the failing file was not reported:\n" + session.output,
+      )
+      assert(
+        session.output.contains("Playwright tests in a/tests/pass.spec.ts") == false,
+        "the passing file was reported:\n" + session.output,
+      )
+    }
+
+    # Each output ends with a summary of the tests the session ran: a test
+    # whose run was reused is not in it, and one that ran twice is in it twice.
+    let attempts(output: String!): [String!]! {
+      output.matchAll(Regexp(`attempt-id=([a-z0-9]+)\.`)).map { m => m.captures[0] ?? "" }.uniq
+    }
+    assert(attempts(first).length == 1, "one session ran the failing test as " + attempts(first).join(", ") + ":\n" + first)
+    assert(attempts(second).length == 1, "one session ran the failing test as " + attempts(second).join(", ") + ":\n" + second)
+    assert(
+      attempts(first).join("") != attempts(second).join(""),
+      "the second session replayed the failure:\n" + second,
+    )
+    assert(first.contains("✔ pass.spec.ts"), "the passing test did not run:\n" + first)
+    assert(second.contains("✔ pass.spec.ts") == false, "the passing shard ran again:\n" + second)
+    null
   }
 
   # Assert a selected run's check totals and that its output holds messages.

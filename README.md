@@ -166,19 +166,28 @@ that was not read) fails its check as not run, never passes.
 
 Each selected test file has its own check, and every check of a project
 calls the same helper with the project's test files as the active selection
-filtered them (a selected collection argument the engine supplies). The
-helper builds the same runs, byte for byte, in every check, so the engine
-runs them once: one `playwright test` per project (per shard), however many
-of its files are selected. Separate projects run separately, concurrently.
+filtered them (a selected collection argument the engine supplies) and the
+runs planned for them. A run's `record` function is kept for the session, so
+the engine runs it once: one `playwright test` per project (per shard),
+however many of its files are selected. Separate projects run separately,
+concurrently.
+
+A run that passed is reused in later sessions, like any successful exec. A
+run that failed is not: its exec fails, so the engine doesn't keep it, and
+the next session runs it again.
 
 Each run records what Playwright did — the tests it planned, and each test's
 outcome and errors — with a second reporter (`reporter/src/results.ts`), and
 keeps its output and exit status; the output is replayed into the exec's own
 log when Playwright exits, while tests stream live as
-[telemetry](#telemetry). A shared indexer step (`reporter/src/indexer.ts`,
-run by bun in a pinned image) reads them once and writes one bounded result
-per selected file (32 KiB of each output stream at most, 96 KiB per result).
-Each check reads only its own:
+[telemetry](#telemetry). A failed exec leaves no files, so a failing run ends
+its stderr with a short record of the same (`reporter/src/record.ts`). That
+record is scrubbed of secrets like the rest of the output; when it has no
+room for every failure's error, it keeps each file's first ones and counts
+the others. A shared indexer step (`reporter/src/indexer.ts`, run by bun in a
+pinned image) reads each run once and writes one bounded result per selected
+file (32 KiB of each output stream at most, 96 KiB per result). Each check
+reads only its own:
 
 - A failing test (outcome `unexpected`; flaky tests pass) fails its file's
   check, with each failing test's title and errors.

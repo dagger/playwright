@@ -1284,8 +1284,10 @@ type PlaywrightProject {
   # back to npx. With the localhost proxy, socat runs in the background.
   #
   # Playwright's stdout, stderr and exit status are kept in resultsDir for the
-  # indexer, then replayed, so the exec's own output still shows them. The
-  # script always exits with Playwright's status.
+  # indexer, then replayed, so the exec's own output still shows them. A failed
+  # exec leaves no files, so a failing run prints its record last, for the
+  # indexer to read from stderr. The script always exits with Playwright's
+  # status.
   let testCommand(ws: Workspace!, extra: [String!]!): [String!]! {
     let root = installDir(ws)
     let run = if (root == null) {
@@ -1323,6 +1325,9 @@ type PlaywrightProject {
       `echo "$code" >"$o/exit"`,
       `cat "$o/stdout"`,
       `cat "$o/stderr" >&2`,
+      `if [ "$code" != 0 ] && [ -f "$o/results.jsonl" ]; then`,
+      `  node ${reporterDir}/dist/record.js "$o/results.jsonl" >&2 || echo '<<dagger-playwright-record-end 0>>' >&2`,
+      `fi`,
       `exit "$code"`,
     ].join("\n")
     # args go last: a variadic flag in them (--project web) would swallow
@@ -1379,22 +1384,45 @@ type PlaywrightProject {
     "^" + Regexp.escape(appPath(rootPath(path, file))) + "$"
   }
 
-  # The container for one run. It never fails on Playwright's exit status:
-  # the indexer reads the status along with the results record.
-  let runContainer(ws: Workspace!, run: PlaywrightRun!): Container! {
+  # The test command of one run.
+  let runCommand(ws: Workspace!, run: PlaywrightRun!): [String!]! {
     let selection = if (run.shard != "") {
       ["--shard=" + run.shard]
     } else {
       run.files.map { file => fileFilter(file) }
     }
-    # Mounted last, so a change to the reporter doesn't redo the install.
-    base(ws)
-      .withMountedDirectory(reporterDir, reporterLibrary)
-      .withEnvVariable("DAGGER_PLAYWRIGHT_RESULTS", resultsDir + "/results.jsonl")
-      .withExec(
-        testCommand(ws, [reporterFlag(tool.reporters, [reporterDir + "/dist/results.js"])] + selection),
-        expect: ReturnType.ANY,
-      )
+    testCommand(ws, [reporterFlag(tool.reporters, [reporterDir + "/dist/results.js"])] + selection)
+  }
+
+  # What one run did, as the directory the indexer reads. The test exec fails
+  # when Playwright does, so the engine keeps only a run that passed; for a
+  # failed one, the directory holds its exit status and output, which ends with
+  # the record of the run.
+  let recordRun(ws: Workspace!, run: PlaywrightRun!): Directory! {
+    let command = runCommand(ws, run)
+    let results = {
+      # Mounted last, so a change to the reporter doesn't redo the install.
+      base(ws)
+        .withMountedDirectory(reporterDir, reporterLibrary)
+        .withEnvVariable("DAGGER_PLAYWRIGHT_RESULTS", resultsDir + "/results.jsonl")
+        .withExec(command)
+        .directory(resultsDir)
+        .sync
+    } rescue {
+      err: GraphQLError! => {
+        let failed = JSON.decode(err.extensions) :: {{cmd: [String!], exitCode: Int, stdout: String, stderr: String}}!
+        # A setup command or a service can fail with an exec error too; only the
+        # test command's failure is the run's result.
+        if ((failed.cmd ?? []).join("\n") != command.join("\n")) {
+          raise err
+        }
+        directory
+          .withNewFile("exit", toString(failed.exitCode ?? 1))
+          .withNewFile("stdout", failed.stdout ?? "")
+          .withNewFile("stderr", failed.stderr ?? "")
+      }
+    }
+    results
   }
 
   # One run per shard: Playwright runs the whole project with its own config.
@@ -1433,13 +1461,16 @@ type PlaywrightProject {
   """
   One shared run of the selected test files, and the result of each.
 
-  Every test-file check of the project calls this with the same selection,
-  so the runs and the indexer step are the same operations in each, and the
-  engine runs them once. Nothing here depends on which check is asking.
+  Every test-file check of the project calls this with the same selection and
+  its runs, so the runs and the indexer step are the same operations in each,
+  and the engine runs them once. Nothing here depends on which check is
+  asking.
   """
-  let runTests(ws: Workspace!, files: [String!]!, narrowed: Boolean!): PlaywrightResults! {
+  let runTests(ws: Workspace!, files: [String!]!, runs: [PlaywrightRun!]!): PlaywrightResults! {
     let keys = if (inOrder(files)) { files } else { sorted(files) }
-    let runs = plannedRuns(keys, narrowed)
+    # One selection, so the shards run in parallel. A run the engine handed
+    # out, as a check's are, is recorded once for all the callers in a session.
+    let records = runs.{{record(ws: ws)}}
     let selection = {{
       config: configFile(ws),
       files: keys.map { key => {{key: key, path: appPath(rootPath(path, key))}} },
@@ -1454,7 +1485,7 @@ type PlaywrightProject {
         .withFile("/indexer/indexer.ts", indexerScript)
         .withNewFile("/in/selection.json", JSON.encode(selection)),
     ) { ctr, i =>
-      ctr.withDirectory("/in/" + toString(i), runContainer(ws, runs[i - 1]!).directory(resultsDir))
+      ctr.withDirectory("/in/" + toString(i), records[i - 1]!.record)
     }
     let indexed = inputs.withExec(["bun", "/indexer/indexer.ts", "/in/selection.json", "/out"])
     PlaywrightResults(results: indexed.directory("/out"), keys: keys, project: self)
@@ -1465,7 +1496,7 @@ type PlaywrightProject {
   function: the checks are per test file.
   """
   test(ws: Workspace!): Void {
-    runTests(ws, testFiles(ws), false).assertAllPassed
+    runTests(ws, testFiles(ws), wholeRuns).assertAllPassed
   }
 
   # Error message from running this project's tests, or null when they pass.
@@ -1672,7 +1703,7 @@ type PlaywrightTestFiles @collection {
   """
   test(ws: Workspace!): Void {
     if (files.length > 0) {
-      project.runTests(ws, files, narrowed).assertAllPassed
+      project.runTests(ws, files, runs).assertAllPassed
     }
     null
   }
@@ -1695,10 +1726,11 @@ type PlaywrightTestFile {
   selection is the project's test files as the active selection filtered
   them; the engine supplies it. Every selected file of the project calls the
   same shared run with it, so Playwright runs once per project, and this
-  check reads only its own file's result.
+  check reads only its own file's result. A run that failed runs again in the
+  next session.
   """
   test(ws: Workspace!, selection: PlaywrightTestFiles!): Void @check {
-    project.runTests(ws, selection.files, selection.narrowed).assertPassed(path)
+    project.runTests(ws, selection.files, selection.runs).assertPassed(path)
   }
 }
 
@@ -1724,6 +1756,15 @@ type PlaywrightRun {
   """
   label: String! {
     if (shard != "") { "shard " + shard } else { files.join(", ") }
+  }
+
+  """
+  Run these tests and keep what they did: Playwright's output, exit status and
+  results. The result is kept for one session, so a run that failed runs again
+  in the next, while the exec of one that passed is reused like any other.
+  """
+  record(ws: Workspace!): Directory! @cache(policy: FunctionCachePolicy.PER_SESSION) {
+    project.recordRun(ws, self)
   }
 }
 
