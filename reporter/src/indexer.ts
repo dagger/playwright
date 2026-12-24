@@ -56,8 +56,6 @@ type Run = {
   spec: RunSpec;
   exit: number | null;
   report: boolean;
-  // Whether Playwright ended the run, rather than being cut short.
-  ended: boolean;
   plan: Map<string, number>;
   tests: Map<string, TestRecord>;
   errors: { file: string; message: string }[];
@@ -103,7 +101,6 @@ async function readRun(spec: RunSpec): Promise<Run> {
     spec,
     exit: null,
     report: false,
-    ended: false,
     plan: new Map(),
     tests: new Map(),
     errors: [],
@@ -174,9 +171,6 @@ async function readRun(spec: RunSpec): Promise<Run> {
       case "error":
         run.errors.push({ file, message: clean(String(event.message ?? "")) });
         break;
-      case "end":
-        run.ended = true;
-        break;
     }
   }
   return run;
@@ -245,9 +239,6 @@ function addRecord(run: Run, nonce: string, body: string): void {
         break;
       case "unfinished":
         add(unfinished, first, { ...test("", rest.join("\n")), ended: false });
-        break;
-      case "ended":
-        run.ended = true;
         break;
       case "error":
         add(errors, first, rest.join("\n"));
@@ -497,15 +488,14 @@ async function main(): Promise<void> {
         }
       }
       v.planned += planned;
-      // Tests that never started after a failure attributed to a selected
-      // file (--max-failures) are not blamed for it. A run Playwright didn't
-      // end was cut short instead, so nothing was left out on purpose.
-      if (planned > seen && (own.size === 0 || !run.ended)) {
+      // A file with tests that never started must not pass: a check that
+      // passed is kept, and its tests would never run. --max-failures stops a
+      // run this way, as does a kill.
+      if (planned > seen) {
+        const text = `did not run: ${planned - seen} planned test(s) never started (${spec.label}, ${exit})`;
+        const after = [...own.keys()].map((r) => selection.files[r].key).join(", ");
         v.missing.push(
-          withOutput(
-            `${planned - seen} planned test(s) never started (${spec.label}, ${exit})`,
-            run,
-          ),
+          after === "" ? withOutput(text, run) : `${text}, after failures in ${after}`,
         );
       }
     }

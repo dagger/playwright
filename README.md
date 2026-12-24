@@ -209,11 +209,10 @@ reads only its own:
   as not run, rather than passing with nothing behind it: static discovery
   and Playwright disagreed (a `testIgnore` that wasn't read), or `--grep` in
   `args` left none of its tests.
-- Tests that never started after a failure that stopped the run
-  (`--max-failures`) are not blamed for it; a test that started and never
-  finished fails its file.
-- A run Playwright didn't end — it was killed, say — stopped nothing on
-  purpose: a file with tests that never started fails, whatever else failed.
+- A file with tests that never started — `--max-failures` stopped the run, or
+  it was killed — fails as did not run, naming the files that failed: a check
+  that passed is kept, so it must not pass without its tests. A test that
+  started but never finished fails its file with `tests did not finish`.
 
 A `--reporter` in `args` replaces the results reporter too, leaving nothing
 to attribute: a run that passes passes every check, and one that fails fails

@@ -639,9 +639,9 @@ type E2e {
   }
 
   """
-  When a failed run's results are cut short, as when Playwright is killed, a
-  file whose tests never started fails too, though another file already
-  failed.
+  A file whose tests never started fails as not run, though another file
+  already failed: under --max-failures, and when the results are cut short, as
+  when Playwright is killed.
   """
   recordCutCheck: Void @check {
     let ws = recordWs([
@@ -674,9 +674,24 @@ type E2e {
     assert(failing.contains("- a.spec.ts: 1 failure:"), "the failure before the cut was not reported: " + failing)
     assert(failing.contains("- b.spec.ts: tests did not finish: "), "the unfinished test was not reported: " + failing)
     assert(
-      failing.contains("- c.spec.ts: 1 planned test(s) never started"),
+      failing.contains("- c.spec.ts: did not run: 1 planned test(s) never started"),
       "a file with no record of running was not reported: " + failing,
     )
+
+    let limited = playwright(args: ["--workers=1", "--max-failures=1"])
+    let stopped = {
+      limited.projects(ws).get(key: "p").tests(ws).test(ws)
+      "unexpected success"
+    } rescue {
+      err: Error! => err.message
+    }
+    ["b", "c"].map { name =>
+      assert(
+        stopped.contains("- " + name + ".spec.ts: did not run: 1 planned test(s) never started")
+          and stopped.contains("after failures in a.spec.ts"),
+        "a file Playwright stopped before was not reported: " + stopped,
+      )
+    }
     null
   }
 
