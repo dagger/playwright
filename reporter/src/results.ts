@@ -26,17 +26,16 @@ import type {
   TestError,
   TestResult,
 } from "@playwright/test/reporter";
+import { cut, plain } from "./cut";
 
 // Per error message, and errors per test.
 const MESSAGE_LIMIT = 4 << 10;
 const ERRORS_PER_TEST = 4;
 
 function message(error: TestError): string {
-  const text = error.message ?? error.value ?? "unknown error";
+  const text = plain(error.message ?? error.value ?? "unknown error");
   const where = error.location ? `${error.location.file}:${error.location.line}\n` : "";
-  const body =
-    text.length > MESSAGE_LIMIT ? `${text.slice(0, MESSAGE_LIMIT)}\n[message truncated]` : text;
-  return where + body;
+  return where + cut(text, MESSAGE_LIMIT);
 }
 
 class DaggerResultsReporter implements Reporter {

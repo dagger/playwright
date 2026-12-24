@@ -6,7 +6,7 @@ project, with first-class [workspace service
 wiring](https://docs.dagger.io/config/module-wiring): point it at any module
 function that returns a `Service` and your tests run against it.
 
-Requires Dagger v1.0.0-beta.22 or later.
+Requires Dagger v1.0.0-beta.33 or later.
 
 ## Functions
 
@@ -166,19 +166,35 @@ that was not read) fails its check as not run, never passes.
 
 Each selected test file has its own check, and every check of a project
 calls the same helper with the project's test files as the active selection
-filtered them (a selected collection argument the engine supplies). The
-helper builds the same runs, byte for byte, in every check, so the engine
-runs them once: one `playwright test` per project (per shard), however many
-of its files are selected. Separate projects run separately, concurrently.
+filtered them (a selected collection argument the engine supplies) and the
+runs planned for them. A run's `record` function is kept for the session, so
+the engine runs it once: one `playwright test` per project (per shard),
+however many of its files are selected. Separate projects run separately,
+concurrently.
+
+A run that passed is reused in later sessions, like any successful exec. A
+run that failed is not: its exec fails, so the engine doesn't keep it, and
+the next session runs it again. The same holds for an install that failed,
+which is reported on every file of the run.
+
+In a workspace identified by its content, such as a Git ref, a check that
+passed stays passed for the same inputs, while a failed run runs again. So
+files whose outcome depends on something outside those inputs, such as a clock
+or a remote service, can all end up passed over several runs, although no
+single run passed them all.
 
 Each run records what Playwright did — the tests it planned, and each test's
 outcome and errors — with a second reporter (`reporter/src/results.ts`), and
 keeps its output and exit status; the output is replayed into the exec's own
 log when Playwright exits, while tests stream live as
-[telemetry](#telemetry). A shared indexer step (`reporter/src/indexer.ts`,
-run by bun in a pinned image) reads them once and writes one bounded result
-per selected file (32 KiB of each output stream at most, 96 KiB per result).
-Each check reads only its own:
+[telemetry](#telemetry). A failed exec leaves no files, so a failing run ends
+its stderr with a short record of the same (`reporter/src/record.ts`). That
+record is scrubbed of secrets like the rest of the output; when it has no
+room for every failure's error, it keeps each file's first ones and counts
+the others. A shared indexer step (`reporter/src/indexer.ts`, run by bun in a
+pinned image) reads each run once and writes one bounded result per selected
+file (32 KiB of each output stream at most, 96 KiB per result). Each check
+reads only its own:
 
 - A failing test (outcome `unexpected`; flaky tests pass) fails its file's
   check, with each failing test's title and errors.
@@ -193,9 +209,10 @@ Each check reads only its own:
   as not run, rather than passing with nothing behind it: static discovery
   and Playwright disagreed (a `testIgnore` that wasn't read), or `--grep` in
   `args` left none of its tests.
-- Tests that never started after a failure that stopped the run
-  (`--max-failures`) are not blamed for it; a test that started and never
-  finished fails its file.
+- A file with tests that never started — `--max-failures` stopped the run, or
+  it was killed — fails as did not run, naming the files that failed: a check
+  that passed is kept, so it must not pass without its tests. A test that
+  started but never finished fails its file with `tests did not finish`.
 
 A `--reporter` in `args` replaces the results reporter too, leaving nothing
 to attribute: a run that passes passes every check, and one that fails fails
